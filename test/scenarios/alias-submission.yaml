@@ -1,0 +1,49 @@
+name: alias-submission
+servers: [{fake: dovecot, smtp: true, alias_domain: owned.test}]
+mailboxes:
+  INBOX: {messages: 1}
+steps:
+  - wait: quiescent
+  - client.task:
+      __cls: SendDraftTask
+      draft: &draft
+        hMsgId: "alias-1@example.test"
+        subject: "Alias"
+        body: "Hello"
+        plaintext: true
+        from: [{name: "Sales", email: "sales@Owned.test"}]
+        to: [{name: "Bob", email: "bob@example.net"}]
+        cc: []
+        bcc: []
+        replyTo: []
+        files: []
+        rthMsgId: ""
+        fwdMsgId: ""
+      perRecipientBodies: null
+    as: alias
+  - wait: {task: alias}
+  - wait: {expect: {smtp: {endpoint: alias_smtp, count: 1, messages: [{sender: "sales@Owned.test"}]}}}
+  - client.task:
+      __cls: SendDraftTask
+      draft:
+        <<: *draft
+        hMsgId: "private-1@example.test"
+        from: [{name: "Me", email: "test@example.test"}]
+      perRecipientBodies: null
+    as: primary
+  - wait: {task: primary}
+  - client.task:
+      __cls: SendDraftTask
+      draft:
+        <<: *draft
+        hMsgId: "missing-1@example.test"
+        from: [{name: "Unknown", email: "sales@missing.test"}]
+      perRecipientBodies: null
+    as: missing
+  - wait: {task: missing}
+  - wait: quiescent
+expect:
+  task_error: {alias: null, primary: null, missing: send-failed}
+  smtp: {count: 1, messages: [{sender: "test@example.test"}]}
+  server_counts: {Sent: 2}
+  running: true

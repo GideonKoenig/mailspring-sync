@@ -70,11 +70,22 @@ class _Handler(socketserver.StreamRequestHandler):
                     self.send(f"250-{srv.hostname}")
                     self.send("250-SIZE 35882577")
                     self.send("250-8BITMIME")
-                    self.send("250-AUTH PLAIN LOGIN XOAUTH2")
+                    if srv.starttls and not isinstance(self.connection, ssl.SSLSocket):
+                        self.send("250-STARTTLS")
+                    else:
+                        self.send("250-AUTH PLAIN LOGIN XOAUTH2")
                     self.send("250 ENHANCEDSTATUSCODES")
                 else:
                     self.send(f"250 {srv.hostname}")
+            elif verb == "STARTTLS" and srv.starttls and not isinstance(self.connection, ssl.SSLSocket):
+                self.send("220 Ready for TLS")
+                self.connection = srv.starttls.wrap_socket(self.connection, server_side=True)
+                self.rfile = self.connection.makefile("rb", buffering=0)
+                self.wfile = self.connection.makefile("wb", buffering=0)
             elif verb == "AUTH":
+                if srv.starttls and not isinstance(self.connection, ssl.SSLSocket):
+                    self.send("530 Must issue STARTTLS first")
+                    continue
                 mech, _, initial = arg.partition(" ")
                 if srv.auth_response:
                     if not initial and mech.upper() != "LOGIN":
@@ -154,7 +165,8 @@ class FakeSmtpServer:
     def __init__(self, host="127.0.0.1", port=0, credentials=("test", "pass"), hostname="mail.example.test",
                  require_auth=True, reject_non_fqdn_helo=False, deliver_to=None, sent_copy=None,
                  deliver_delay: float = 0, sent_copy_delay: float = 0, rewrite_message_id: bool = False,
-                 tls_context: Optional[ssl.SSLContext] = None, auth_response: Optional[str] = None):
+                 tls_context: Optional[ssl.SSLContext] = None, auth_response: Optional[str] = None,
+                 starttls: Optional[ssl.SSLContext] = None):
         """deliver_to: optional (Store, mailbox, address) - messages sent to `address` are appended
         to that mailbox, as a real server delivers self-addressed mail back to the sender.
         sent_copy: optional (Store, mailbox) - every submitted message is also appended there,
@@ -185,6 +197,7 @@ class FakeSmtpServer:
         self.rewrite_message_id = rewrite_message_id
         self.deliver_delay = deliver_delay
         self.tls_context = tls_context
+        self.starttls = starttls
         self.auth_response = auth_response
         self.oauth_tokens: Optional[set] = None
         self.messages: list = []

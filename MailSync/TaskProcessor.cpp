@@ -2556,6 +2556,39 @@ static void _sendViaGraph(shared_ptr<Account> account, MessageBuilder & builder,
     _sendMIMEViaGraph(account, builder.data(), builder.header()->from(), bcc, detached, true);
 }
 
+static shared_ptr<Account> outboundAccount(shared_ptr<Account> account, string sender) {
+    json outbound = account->toJSON();
+    const auto & settings = outbound.at("settings");
+    auto primary = account->emailAddress();
+    auto lower = [](unsigned char ch) { return tolower(ch); };
+    transform(sender.begin(), sender.end(), sender.begin(), lower);
+    transform(primary.begin(), primary.end(), primary.begin(), lower);
+    if (!settings.count("smtp_profiles") || sender == primary) {
+        return account;
+    }
+
+    auto separator = sender.rfind('@');
+    if (separator == string::npos) {
+        throw SyncException("send-failed", "Invalid sender address.", false);
+    }
+    const string domain = sender.substr(separator + 1);
+    const auto & profiles = settings.at("smtp_profiles");
+    if (!profiles.count(domain)) return account;
+
+    const auto & profile = profiles.at(domain);
+    if (!profile.is_object() || profile.value("smtp_host", "").empty() ||
+        profile.value("smtp_username", "").empty() || profile.value("smtp_password", "").empty()) {
+        throw SyncException("send-failed", "Missing SMTP credentials for " + domain, false);
+    }
+    // Keep the original account for IMAP and Sent. Never inherit its OAuth token or TLS exceptions.
+    outbound["settings"] = {
+        {"smtp_host", profile.at("smtp_host")}, {"smtp_port", profile.value("smtp_port", 587)}, {"smtp_security", "STARTTLS"},
+        {"smtp_allow_insecure_ssl", false}, {"smtp_username", profile.at("smtp_username")},
+        {"smtp_password", profile.at("smtp_password")}
+    };
+    return make_shared<Account>(outbound);
+}
+
 /*
 To do multisend, we need to hit the SMTP gateway more than once. If one request fails we stop and
 mark the task as failed, but keep track of who got the message.
@@ -2789,7 +2822,8 @@ void TaskProcessor::performRemoteSendDraft(Task * task) {
     // Save the message data / body we'll write to the sent folder
     Data * messageDataForSent = builder.data();
 
-    bool viaGraph = account->sendsViaGraph();
+    const auto outbound = outboundAccount(account, fromP.at("email").get<string>());
+    bool viaGraph = outbound->sendsViaGraph();
 
     if (viaGraph) {
         // Graph sends one message to every recipient and has no separate envelope, so the only
@@ -2808,7 +2842,7 @@ void TaskProcessor::performRemoteSendDraft(Task * task) {
         logger->info("-- Sending through Microsoft Graph:");
         _sendViaGraph(account, builder, bcc);
     } else {
-        _sendViaSMTP(account, builder, messageDataForSent, perRecipientBodies, plaintext, multisend);
+        _sendViaSMTP(outbound, builder, messageDataForSent, perRecipientBodies, plaintext, multisend);
     }
     
     /* 

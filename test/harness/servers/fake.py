@@ -49,12 +49,15 @@ class FakeServer(Server):
                  graph_generated_events: int = 0, graph_provider: str = "office365",
                  graph_contact_folders: Optional[list] = None, graph_contacts: Optional[list] = None,
                  graph_contacts_consented: bool = True, graph_contacts_page_size: int = 0,
-                 dav: Optional[str] = None, **kw):
+                 dav: Optional[str] = None, alias_domain: Optional[str] = None, **kw):
         self.personality_name = personality
         self.imap = FakeImapServer(personality, log_path=log_path, credentials=(self.username, self.password), **kw)
         self.gmail = self.imap.personality.gmail
         self.store: Store = self.imap.store
         self.email = email
+        self.alias_domain = alias_domain
+        self.alias_smtp = FakeSmtpServer(credentials=("alias", "other"),
+                                         starttls=local_tls().server_context) if alias_domain else None
         # Mail the user sends to themself is delivered back into INBOX, as a real MTA would.
         # `smtp_sent_copy` names a mailbox every submitted message is filed into as well
         # (Gmail's submission service saves sent mail under \Sent by itself);
@@ -108,6 +111,8 @@ class FakeServer(Server):
         self.port = self.imap.port
         if self.smtp:
             self.smtp.start()
+        if self.alias_smtp:
+            self.alias_smtp.start()
         if self.graph:
             self.graph.start()
         if self.dav:
@@ -116,6 +121,8 @@ class FakeServer(Server):
 
     def stop(self):
         self.imap.stop()
+        if self.alias_smtp:
+            self.alias_smtp.stop()
         if self.smtp:
             self.smtp.stop()
         if self.graph:
@@ -139,9 +146,17 @@ class FakeServer(Server):
             }
             if self.graph_shared_mailbox_owner:
                 kw["extra_settings"]["smtp_username"] = self.graph_shared_mailbox_owner
+        if self.alias_smtp:
+            kw.setdefault("extra_settings", {})["smtp_profiles"] = {
+                self.alias_domain: {"smtp_host": "127.0.0.1", "smtp_port": self.alias_smtp.port,
+                                    "smtp_username": "alias", "smtp_password": "other"},
+                "missing.test": {"smtp_host": "127.0.0.1", "smtp_username": "alias"},
+            }
         return kw
 
     def engine_env(self) -> dict:
+        if self.alias_smtp:
+            return {"SSL_CERT_FILE": local_tls().engine_env["HARNESS_CA_PEM"]}
         if self.dav:
             return {"IDENTITY_SERVER": self.dav.identity_url, **local_tls().engine_env}
         if not self.graph:

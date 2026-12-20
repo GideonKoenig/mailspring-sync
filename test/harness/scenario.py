@@ -1186,7 +1186,7 @@ class ScenarioRun:
     def expect_smtp(self, arg: dict) -> list:
         """What the fake SMTP server received: count, recipients, headers, and `attachments`
         ({filename: decoded size}, every MIME part that names a file)."""
-        smtp = getattr(self.server, "smtp", None)
+        smtp = getattr(self.server, arg.get("endpoint", "smtp"), None)
         if smtp is None:
             return ["scenario expects SMTP but the server has no SMTP endpoint"]
         out = []
@@ -1198,6 +1198,8 @@ class ScenarioRun:
                 out.append(f"SMTP message {i} missing")
                 continue
             m = msgs[i]
+            if "sender" in want and m.sender != want["sender"]:
+                out.append(f"SMTP message {i} sender {m.sender} != {want['sender']}")
             if "recipients" in want and sorted(m.recipients) != sorted(want["recipients"]):
                 out.append(f"SMTP message {i} recipients {m.recipients} != {want['recipients']}")
             for h, v in (want.get("headers") or {}).items():
