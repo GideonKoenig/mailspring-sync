@@ -39,7 +39,7 @@ elif [[ "$OSTYPE" == "linux-gnu" ]]; then
   cd "$MAILSYNC_DIR/Vendor/libetpan"
   # --disable-db: with libdb-dev installed, libetpan's cache code needs -ldb,
   # which the static link below doesn't pass and the package doesn't ship.
-  ./autogen.sh --with-openssl=/opt/openssl --disable-db
+  ./autogen.sh --with-openssl=/opt/openssl --disable-db --without-curl
   make >/dev/null
   sudo make install prefix=/usr >/dev/null
 
@@ -64,9 +64,8 @@ elif [[ "$OSTYPE" == "linux-gnu" ]]; then
   mkdir -p "$APP_ROOT_DIR/icu-tzdata"
   cp "$MAILSYNC_DIR/Vendor/icu-tzdata/"*.res "$APP_ROOT_DIR/icu-tzdata/"
 
-  # copy libsasl2 (and potentially others - just add to grep expression)
-  # into the target directory since we don't want to depend on installed version
-  ldd "$MAILSYNC_DIR/mailsync" | grep "=> /" | awk '{print $3}' | grep "libsasl2" | xargs -I '{}' cp -v '{}' "$APP_ROOT_DIR"
+  # Ubuntu desktops may lack c-ares and the SASL plugins used for SMTP AUTH.
+  ldd "$MAILSYNC_DIR/mailsync" | grep "=> /" | awk '{print $3}' | grep -E "libsasl2|libcares" | xargs -I '{}' cp -v '{}' "$APP_ROOT_DIR"
 
   # copy libsasl2's modules into the target directory because they're all shipped separately
   # (We set SASL_PATH below so it finds these.)
